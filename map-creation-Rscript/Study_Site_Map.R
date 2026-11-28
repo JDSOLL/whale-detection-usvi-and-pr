@@ -1,8 +1,11 @@
 ###############################################
-## Clean map of the USVI and PR
+# Author: Joshua Soll, Ocean Glider Lab, University of the Virgin Islands; joshuasoll440@gmail.com
+# Filename: Study_Site_Map.R
+# Date last modified: March 16, 2026
+# Description: A script for the generation of an overall study site map for the project.
 ###############################################
 
-##### Load libraries
+##### Load libraries ####
 library(sf)
 library(tidyverse)
 library(ggplot2)
@@ -17,21 +20,19 @@ library(ggrepel)
 
 options(tigris_use_cache = TRUE)
 
-##### Load US territories (Puerto Rico & USVI)
+##### Load US territories (Puerto Rico & USVI) #####
 territories <- tigris::states(cb = TRUE, year = 2022, class = "sf")
 pr_usvi <- territories[territories$STUSPS %in% c("PR", "VI"), ]
 
-## British Virgin Islands with geodata
+## British Virgin Islands with geodata 
 library(geodata)
 bvi_spat  <- geodata::gadm("VGB", level = 0, path = tempdir())  # British Virgin Islands
 bvi  <- sf::st_as_sf(bvi_spat)  |> sf::st_transform(4326)
 
-##### Get bathymetry data
+##### Get bathymetry data for my chosen area
 bathy <- getNOAA.bathy(lon1 = -68, lon2 = -63.8, lat1 = 17, lat2 = 19, resolution = 1)
 bathy_df <- fortify.bathy(bathy) %>% mutate(depth_pos = pmax(0, -z))
 
-# # Convert bathymetry to data frame for ggplot
-# bathy_df <- fortify.bathy(bathy)
 
 ##### Island label coordinates (where text should be placed)
 island_labels <- data.frame(
@@ -55,7 +56,7 @@ label_data <- island_labels %>%
 label_data$line_color <- c("gray90", "black", "black", "black")
 
 
-##### Final plot creation
+##### Final plot creation #####
 p <- ggplot() +
   # Bathymetry raster
   geom_raster(data = bathy_df, aes(x = x, y = y, fill = depth_pos)) +
@@ -131,6 +132,6 @@ p <- ggplot() +
 print(p)
 
 # Save high-resolution figure
-ggsave("/Users/JoshSoll/Desktop/Glider_Lab/Glider_Coding/RCoding/GliderMapping/CompleteMaps/V2_studysitemap.png", plot = p,
+ggsave("/insert/desired/output/directory.png", plot = p,
        width = 12, height = 8, dpi = 600)
 

@@ -1,8 +1,8 @@
 ##########################
 # Author: Joshua Soll, Ocean Glider Lab, University of the Virgin Islands; joshuasoll440@gmail.com
 # Filename: Stats_Mission6_MIWH.R
-# Date last modified: Feb 9, 2026
-# Description: Version six of a statistical analysis of the effect of cyclical time on manually verified common minke whale call detections for Mission 6, AKA UVI2_TS_South_20250211.
+# Date last modified: Nov 8, 2026
+# Description: Version eight of a statistical analysis of the effect of cyclical time on manually verified common minke whale call detections for Mission 6, AKA UVI2_TS_South_20250211.
 # This script includes code for:
 #   A hurdle model analysis (zero: binomial; count: truncated NB) with sin/cos(hour) only, and day-block bootstrap CIs (95%) for the cyclical predictions
 #   A Rayleigh test for clustering of detections across the 24-hr diel cycle.
@@ -38,26 +38,25 @@ df <- df %>%
 # Extract unique local dates so we only query sunrise/sunset once per date.
 unique_dates <- unique(as.Date(df$start_datetime_ast))
 
-# Compute nautical dawn/dusk for each day at the study location.
-# Using nautical twilight is often a better proxy for 'usable light' than sunrise/sunset.
+# Compute local sunrise/sunset for each day at the study location.
 sun_times <- getSunlightTimes(
   date = unique_dates,
   lat = 18.15,
   lon = -64.8,
-  keep = c("nauticalDawn", "nauticalDusk"),
+  keep = c("sunrise", "sunset"),
   tz = "America/St_Thomas"
 )
 
-# Join the dawn/dusk table back onto the main data by local date, so each row/bin can be classified as day vs night.
+# Join the sunrise/sunset table back onto the main data by local date, so each row/bin can be classified as day vs night.
 df <- df %>%
   mutate(date_local = as.Date(start_datetime_ast)) %>%
   left_join(
-    sun_times[, c("date", "nauticalDawn", "nauticalDusk")],
+    sun_times[, c("date", "sunrise", "sunset")],
     by = c("date_local" = "date")
   ) %>%
   mutate(
-    day_night = ifelse(start_datetime_ast >= nauticalDawn &
-                         start_datetime_ast < nauticalDusk, "day", "night")
+    day_night = ifelse(start_datetime_ast >= sunrise &
+                         start_datetime_ast < sunset, "day", "night")
   )
 
 
@@ -107,6 +106,21 @@ hurdle_model_cyclical <- hurdle(
 )
 
 summary(hurdle_model_cyclical)
+
+# Significance tags for titles
+alpha <- 0.05
+get_sig_label <- function(mod, part = c("zero","count"),
+                          terms = c("sin_hour","cos_hour"), alpha = 0.05) {
+  part <- match.arg(part)
+  ss <- try(coef(summary(mod))[[part]], silent = TRUE)
+  if (inherits(ss, "try-error") || is.null(ss)) return("Not significant")
+  keep <- intersect(rownames(ss), terms)
+  if (length(keep) == 0) return("Not significant")
+  pv <- suppressWarnings(ss[keep, "Pr(>|z|)"])
+  if (any(is.finite(pv) & pv < alpha, na.rm = TRUE)) "Significant" else "Not significant"
+}
+zero_sig  <- get_sig_label(hurdle_model_cyclical, "zero",  alpha = alpha)
+count_sig <- get_sig_label(hurdle_model_cyclical, "count", alpha = alpha)
 
 # Prediction grid (hourly resolution over 0–24 hrs)
 # Create a fine-resolution time grid (0 to <24h) for smooth predicted curves.
@@ -236,8 +250,9 @@ if (USE_RAW) {
               size = 1.2, color = "tomato2") +
     scale_y_continuous(limits = c(-0.05, 1.05), breaks = c(0,1), labels = c("No","Yes")) +
     scale_x_continuous(breaks = 0:23) +
-    labs(x = "Hour of Day", y = "Any detection (raw 0/1)") +
-    theme_classic()
+    labs(x = "Hour of Day", y = "Any detection (raw 0/1)",
+         title = "*") +
+    theme_classic() + theme(plot.title = element_text(hjust = 0.5))
   
   # COUNT part: raw positive counts by hour
   plt_cyc_meanpos <- ggplot() +
@@ -252,10 +267,11 @@ if (USE_RAW) {
     geom_line(data = pred_cyc, aes(hour_local, mu_pos),
               size = 1.2, color = "tomato2") +
     scale_x_continuous(breaks = 0:23) +
-    labs(x = "Hour of Day", y = "Calls (when present, raw)") +
-    theme_classic()
+    labs(x = "Hour of Day", y = "Calls (when present, raw)",
+         title = "**") +
+    theme_classic() + theme(plot.title = element_text(hjust = 0.5))
   
-  # Derived part: raw counts (including zeros)
+  # DERIVED part: raw counts (incl. zeros)
   plt_cyc_overall <- ggplot() +
     geom_ribbon(data = pred_cyc,
                 aes(hour_local, ymin = mu_overall_lo, ymax = mu_overall_hi),
@@ -272,7 +288,7 @@ if (USE_RAW) {
     theme_classic()
   
 } else {
-  # binned dots here as alternative (if using FALSE, though not as good, don't recommend)
+  # =============== BINNED DOTS (your original) ===============
   plt_cyc_pnonzero <- plt_cyc_pnonzero
   plt_cyc_meanpos  <- plt_cyc_meanpos
   plt_cyc_overall  <- plt_cyc_overall
@@ -292,12 +308,13 @@ cyc_combo <- cowplot::plot_grid(
 print(cyc_combo)
 
 ggsave(
-  "/insert/desired/directory.png",
+  "insert/desired/directory.png",
   plot   = cyc_combo,
   width  = 18,
   height = 6,
   dpi    = 600
 )
+
 
 ##### 7) Rayleigh test (only using days where sound was recorded all 24 hours, essentially cutting off deployment day and recovery day of glider) #####
 # Tests whether angles (hours) are uniformly distributed around the clock.
@@ -333,51 +350,156 @@ if (length(hour_circ_weighted) > 0) {
 }
 
 #Rayleigh visualization
+library(ggplot2)
+library(dplyr)
+library(grid)
+library(scales)
+
 # Visualization: polar bar chart of detections (or percent of detections) by hour bin.
 # The red line indicates the mean direction (peak clustering time, and is adjusted manually after getting mean direction result for interpretability).
 # Assume df_full_days exists and has hour_local and num_true_positives_pitchtracked
 df_present <- df_full_days %>%
   filter(num_true_positives_pitchtracked > 0) %>%
-  mutate(hour_bin = floor(hour_local)) %>%
-  count(hour_bin, name = "n_calls") %>%
+  mutate(hour_start = floor(hour_local)) %>%
+  count(hour_start, name = "n_calls") %>%
+  complete(hour_start = 0:23, fill = list(n_calls = 0)) %>%
   mutate(
-    hour_bin = factor(hour_bin, levels = 0:23, labels = sprintf("%02d:00", 0:23)),
-    percent = n_calls / sum(n_calls) * 100
+    hour_label = sprintf("%02d:00", hour_start),
+    percent = n_calls / sum(n_calls) * 100,
+    hour_end = hour_start + 1
   )
-
-library(ggplot2)
-library(dplyr)
 
 # Using existing df_present with hour_bin as factor from 0:23
 # Convert mean direction (in degrees) to x-position on discrete scale
 mean_deg <- 188.9
-mean_x <- mean_deg / 14.55  # 15 degrees per hour, but adjusting for visuals because the rayleigh plot in this code was shifted to put 00:00 at the top of the plot. 14.55 deg to appear as 12:35 p.m.
+mean_x <- mean_deg / 15  # 15 degrees per hour
 # 'mean_x' is a manual adjustment to map degrees to the discrete hour factor scale.
 
 # Maximum radius for line (max percent)
 max_radius <- max(df_present$percent) * 1.1  # a bit beyond max bar
 
+# Average sunrise/sunset for Rayleigh shading
+# Convert sunrise/sunset times to decimal hours of the day
+sun_times <- sun_times %>%
+  mutate(
+    sunrise_hour = hour(sunrise) + minute(sunrise) / 60 + second(sunrise) / 3600,
+    sunset_hour  = hour(sunset)  + minute(sunset)  / 60 + second(sunset)  / 3600
+  )
+
+avg_sunrise <- mean(sun_times$sunrise_hour, na.rm = TRUE)
+avg_sunset  <- mean(sun_times$sunset_hour, na.rm = TRUE)
+
+avg_sunrise
+avg_sunset
+
+night_rects <- data.frame(
+  xmin = c(0, avg_sunset),
+  xmax = c(avg_sunrise, 24),
+  ymin = 0,
+  ymax = max_radius
+)
+
+# Thin black lines at the START of each hour bin
+hour_lines <- data.frame(
+  hour_start = 0:23,
+  y_start = 0,
+  y_end = max_radius
+)
+
 # 'coord_polar' transforms the bar chart into a circular clock-like plot.
 # 'start = -pi/24' rotates so that 00:00 sits at the top (adjust if you want a different orientation).
-rayleigh_plot <- ggplot(df_present, aes(x = hour_bin, y = percent)) +
-  geom_col(fill = "skyblue", color = "black", size = 0.1, width = 1) +
-  coord_polar(start = -pi/24, direction = 1) +
-  scale_y_sqrt() +
-  theme_void() +
-  theme(
-    axis.text.x = element_text(size = 9),
-    legend.position = "bottom",
-    plot.background = element_rect(fill = alpha("cornsilk", 0.5), color = NA),
-    plot.margin = unit(c(10, 10, 10, 10), "pt"),
-    plot.title = element_text(size = 14, hjust = 0.5, vjust = 5)
+rayleigh_plot <- ggplot() +
+  
+  geom_rect(
+    data = night_rects,
+    aes(xmin = xmin, xmax = xmax, ymin = ymin, ymax = ymax),
+    fill = "grey60",
+    alpha = 0.35,
+    color = NA
   ) +
   
-  # Add red mean direction line with mapped color for legend
-  geom_segment(aes(x = mean_x, xend = mean_x, y = 0, yend = max_radius, color = "Mean Direction"),
-               size = 1, lineend = "round") +
+  # Thin black radial guide lines at start of each hour
+  geom_segment(
+    data = hour_lines,
+    aes(
+      x = hour_start,
+      xend = hour_start,
+      y = y_start,
+      yend = y_end
+    ),
+    color = "black",
+    linewidth = 0.15,
+    alpha = 0.45
+  ) +
   
-  # Manually define legend color
-  scale_color_manual(name = NULL, values = c("Mean Direction" = "tomato2"))
+  # Hour bars: each bar begins exactly at hour_start
+  geom_rect(
+    data = df_present,
+    aes(
+      xmin = hour_start,
+      xmax = hour_end,
+      ymin = 0,
+      ymax = percent
+    ),
+    fill = "skyblue",
+    color = "black",
+    linewidth = 0.1
+  ) +
+  
+  # Mean direction line
+  geom_segment(
+    aes(
+      x = mean_x,
+      xend = mean_x,
+      y = 0,
+      yend = max_radius,
+      color = "Mean Direction"
+    ),
+    linewidth = 1,
+    lineend = "round"
+  ) +
+  
+  # Continuous 24-hour x scale.
+  # Labels are placed at the START of each hour bin.
+  scale_x_continuous(
+    limits = c(0, 24),
+    breaks = 0:23,
+    labels = sprintf("%02d:00", 0:23),
+    expand = c(0, 0)
+  ) +
+  
+  scale_y_sqrt(
+    limits = c(0, max_radius),
+    expand = c(0, 0)
+  ) +
+  
+  # start = 0 means x = 0 starts at the top.
+  # direction = 1 keeps hours moving clockwise.
+  coord_polar(
+    theta = "x",
+    start = 0,
+    direction = 1,
+    clip = "off"
+  ) +
+  
+  scale_color_manual(
+    name = NULL,
+    values = c("Mean Direction" = "tomato2")
+  ) +
+  
+  theme_void() +
+  
+  theme(
+    axis.text.x = element_text(size = 15),
+    legend.position = "bottom",
+    plot.background = element_rect(fill = "white", color = NA),
+    panel.background = element_rect(fill = "white", color = NA),
+    legend.background = element_rect(fill = "white", color = NA),
+    legend.box.background = element_rect(fill = "white", color = NA),
+    plot.margin = unit(c(10, 10, 10, 10), "pt"),
+    plot.title = element_text(size = 25, hjust = 0.5, vjust = 1.5),
+    legend.text = element_text(size = 20)
+  )
 
 print(rayleigh_plot)
 
